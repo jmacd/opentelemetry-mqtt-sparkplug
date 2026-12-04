@@ -1,3 +1,6 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
 // Package sparkplugclient provides a thin wrapper around paho.mqtt.golang for
 // publishing and subscribing to Sparkplug B messages.
 package sparkplugclient

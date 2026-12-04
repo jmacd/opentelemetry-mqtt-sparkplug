@@ -1,0 +1,19 @@
+opentelemetry-mqtt-sparkplug
+Copyright The OpenTelemetry Authors
+
+This project includes code in sparkplug/topic.go with the following notice:
+Copyright (c) Caspar Water Company, LLC
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This project includes the Sparkplug v3.0.0 payload definition and generated
+Go code in:
+  sparkplug/sparkplug_3.proto
+  sparkplug/proto/sparkplug_3.pb.go
+
+Copyright (c) 2012-2022 Cirrus Link Solutions and others
+Contributors:
+  Cirrus Link Solutions - initial implementation
+
+These files are available under the Eclipse Public License 2.0
+(see LICENSE.EPL-2.0). Their source code is available under that license at:
+https://github.com/jmacd/opentelemetry-mqtt-sparkplug/tree/main/sparkplug

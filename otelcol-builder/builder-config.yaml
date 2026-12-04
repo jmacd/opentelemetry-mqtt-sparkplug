@@ -1,3 +1,6 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
 # OpenTelemetry Collector Builder Configuration for MQTT Sparkplug Receiver
 #
 # Usage:
