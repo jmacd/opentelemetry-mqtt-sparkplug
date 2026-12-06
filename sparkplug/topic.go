@@ -1,3 +1,4 @@
+// Copyright The OpenTelemetry Authors
 // Copyright (c) Caspar Water Company, LLC
 // SPDX-License-Identifier: Apache-2.0
 //
