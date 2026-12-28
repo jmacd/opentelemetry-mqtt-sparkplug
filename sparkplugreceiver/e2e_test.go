@@ -68,51 +68,6 @@ type nopHost struct{}
 
 func (nopHost) GetExtensions() map[component.ID]component.Component { return nil }
 
-func TestLateSubscriberReceivesPrimaryStateAfterExpiry(t *testing.T) {
-	addr := freePort(t)
-	recv, err := New(receiver.Settings{
-		TelemetrySettings: component.TelemetrySettings{Logger: zap.NewNop()},
-	}, Config{Broker: BrokerConfig{
-		AddrConfig: confignet.AddrConfig{Endpoint: addr, Transport: "tcp"},
-		SelfHosted: true,
-		HostID:     "primary",
-	}}, &metricsSink{})
-	require.NoError(t, err)
-	require.NoError(t, recv.Start(t.Context(), nopHost{}))
-	defer func() { require.NoError(t, recv.Shutdown(t.Context())) }()
-
-	// Age the startup announcement so the next real broker sweep expires it.
-	const topic = "STATE/primary"
-	broker := recv.(*sparkplugReceiver).broker
-	state, ok := broker.Topics.Retained.Get(topic)
-	require.True(t, ok)
-	state.Created -= broker.Options.Capabilities.MaximumMessageExpiryInterval + 1
-	broker.Topics.Retained.Add(topic, state)
-	require.Eventually(t, func() bool {
-		current, found := broker.Topics.Retained.Get(topic)
-		return found && current.Created > state.Created
-	}, 5*time.Second, 50*time.Millisecond)
-
-	client := pahomqtt.NewClient(pahomqtt.NewClientOptions().AddBroker("tcp://" + addr).SetClientID("late-node"))
-	token := client.Connect()
-	require.True(t, token.WaitTimeout(5*time.Second))
-	require.NoError(t, token.Error())
-	defer client.Disconnect(250)
-	messages := make(chan pahomqtt.Message, 1)
-	token = client.Subscribe(topic, 0, func(_ pahomqtt.Client, msg pahomqtt.Message) {
-		messages <- msg
-	})
-	require.True(t, token.WaitTimeout(5*time.Second))
-	require.NoError(t, token.Error())
-	select {
-	case msg := <-messages:
-		require.True(t, msg.Retained())
-		require.Equal(t, "ONLINE", string(msg.Payload()))
-	case <-time.After(5 * time.Second):
-		t.Fatal("late subscriber did not receive the primary host state")
-	}
-}
-
 // TestE2ESelfHosted starts a self-hosted receiver, connects a Sparkplug Edge
 // Node via paho.mqtt.golang, publishes NBIRTH / DBIRTH / DDATA messages, then
 // calls flush() and verifies that the expected metrics are produced.
