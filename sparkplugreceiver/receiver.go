@@ -138,9 +138,7 @@ func (r *sparkplugReceiver) Shutdown(ctx context.Context) error {
 // sparkplugHook implements mqtt.Hook to handle broker events.
 type sparkplugHook struct {
 	mqtt.HookBase
-	receiver   *sparkplugReceiver
-	broker     *mqtt.Server
-	stateTopic string
+	receiver *sparkplugReceiver
 }
 
 func (h *sparkplugHook) ID() string {
@@ -152,23 +150,7 @@ func (h *sparkplugHook) Provides(b byte) bool {
 		mqtt.OnConnect,
 		mqtt.OnDisconnect,
 		mqtt.OnPublish,
-		mqtt.OnRetainedExpired,
 	}, []byte{b})
-}
-
-func (h *sparkplugHook) publishOnline() error {
-	return h.broker.Publish(h.stateTopic, []byte("ONLINE"), true, 0)
-}
-
-// Mochi expires retained messages after 24 hours. Reconnecting nodes wait
-// for the primary host's ONLINE announcement before publishing their births.
-func (h *sparkplugHook) OnRetainedExpired(topic string) {
-	if topic != h.stateTopic {
-		return
-	}
-	if err := h.publishOnline(); err != nil {
-		h.receiver.settings.Logger.Error("failed to renew primary host state", zap.String("topic", topic), zap.Error(err))
-	}
 }
 
 func (h *sparkplugHook) OnConnect(cl *mqtt.Client, pk packets.Packet) error {
@@ -190,7 +172,7 @@ func (h *sparkplugHook) OnDisconnect(cl *mqtt.Client, err error, expire bool) {
 }
 
 func (h *sparkplugHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet, error) {
-	if cl.Net.Inline && pk.TopicName == h.stateTopic {
+	if cl.Net.Inline && pk.TopicName == "STATE/"+h.receiver.config.Broker.HostID {
 		return pk, nil
 	}
 	pk, err := h.receiver.onMessage(cl, pk)
@@ -206,7 +188,11 @@ func (h *sparkplugHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.P
 }
 
 func (r *sparkplugReceiver) startBroker() error {
-	r.broker = mqtt.New(&mqtt.Options{InlineClient: true})
+	// Keep the primary host's ONLINE announcement available to reconnecting
+	// nodes beyond Mochi's 24-hour default. Explicit MQTT 5 expiries still apply.
+	caps := mqtt.NewDefaultServerCapabilities()
+	caps.MaximumMessageExpiryInterval = 0
+	r.broker = mqtt.New(&mqtt.Options{InlineClient: true, Capabilities: caps})
 
 	switch r.config.Broker.AddrConfig.Transport {
 	case "tcp":
@@ -222,8 +208,7 @@ func (r *sparkplugReceiver) startBroker() error {
 	}
 
 	// Add custom hook for Sparkplug event handling.
-	hook := &sparkplugHook{receiver: r, broker: r.broker, stateTopic: "STATE/" + r.config.Broker.HostID}
-	if err := r.broker.AddHook(hook, nil); err != nil {
+	if err := r.broker.AddHook(&sparkplugHook{receiver: r}, nil); err != nil {
 		return err
 	}
 
@@ -236,7 +221,7 @@ func (r *sparkplugReceiver) startBroker() error {
 	}
 
 	// Publish the application state with retain=true.
-	if err := hook.publishOnline(); err != nil {
+	if err := r.broker.Publish("STATE/"+r.config.Broker.HostID, []byte("ONLINE"), true, 0); err != nil {
 		return err
 	}
 

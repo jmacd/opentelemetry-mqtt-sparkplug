@@ -68,7 +68,7 @@ type nopHost struct{}
 
 func (nopHost) GetExtensions() map[component.ID]component.Component { return nil }
 
-func TestLateSubscriberReceivesPrimaryStateAfterExpiry(t *testing.T) {
+func TestLateSubscriberReceivesOriginalPrimaryState(t *testing.T) {
 	addr := freePort(t)
 	recv, err := New(receiver.Settings{
 		TelemetrySettings: component.TelemetrySettings{Logger: zap.NewNop()},
@@ -81,17 +81,27 @@ func TestLateSubscriberReceivesPrimaryStateAfterExpiry(t *testing.T) {
 	require.NoError(t, recv.Start(t.Context(), nopHost{}))
 	defer func() { require.NoError(t, recv.Shutdown(t.Context())) }()
 
-	// Age the startup announcement so the next real broker sweep expires it.
+	// Simulate a broker that has been online longer than Mochi's 24-hour default.
 	const topic = "STATE/primary"
 	broker := recv.(*sparkplugReceiver).broker
 	state, ok := broker.Topics.Retained.Get(topic)
 	require.True(t, ok)
-	state.Created -= broker.Options.Capabilities.MaximumMessageExpiryInterval + 1
+	state.Created -= int64(48 * time.Hour / time.Second)
 	broker.Topics.Retained.Add(topic, state)
+
+	// An explicitly expired MQTT 5 message tells us a sweep has completed.
+	expired := state
+	expired.TopicName = "test/expired"
+	expired.ProtocolVersion = 5
+	expired.Expiry = time.Now().Unix() - 1
+	broker.Topics.RetainMessage(expired)
 	require.Eventually(t, func() bool {
-		current, found := broker.Topics.Retained.Get(topic)
-		return found && current.Created > state.Created
+		_, found := broker.Topics.Retained.Get(expired.TopicName)
+		return !found
 	}, 5*time.Second, 50*time.Millisecond)
+	current, ok := broker.Topics.Retained.Get(topic)
+	require.True(t, ok)
+	require.Equal(t, state.Created, current.Created, "the original announcement should survive without republication")
 
 	client := pahomqtt.NewClient(pahomqtt.NewClientOptions().AddBroker("tcp://" + addr).SetClientID("late-node"))
 	token := client.Connect()
