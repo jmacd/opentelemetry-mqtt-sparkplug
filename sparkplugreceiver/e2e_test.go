@@ -68,6 +68,61 @@ type nopHost struct{}
 
 func (nopHost) GetExtensions() map[component.ID]component.Component { return nil }
 
+func TestLateSubscriberReceivesOriginalPrimaryState(t *testing.T) {
+	addr := freePort(t)
+	recv, err := New(receiver.Settings{
+		TelemetrySettings: component.TelemetrySettings{Logger: zap.NewNop()},
+	}, Config{Broker: BrokerConfig{
+		AddrConfig: confignet.AddrConfig{Endpoint: addr, Transport: "tcp"},
+		SelfHosted: true,
+		HostID:     "primary",
+	}}, &metricsSink{})
+	require.NoError(t, err)
+	require.NoError(t, recv.Start(t.Context(), nopHost{}))
+	defer func() { require.NoError(t, recv.Shutdown(t.Context())) }()
+
+	// Simulate a broker that has been online longer than Mochi's 24-hour default.
+	const topic = "STATE/primary"
+	broker := recv.(*sparkplugReceiver).broker
+	state, ok := broker.Topics.Retained.Get(topic)
+	require.True(t, ok)
+	state.Created -= int64(48 * time.Hour / time.Second)
+	broker.Topics.Retained.Add(topic, state)
+
+	// An explicitly expired MQTT 5 message tells us a sweep has completed.
+	expired := state
+	expired.TopicName = "test/expired"
+	expired.ProtocolVersion = 5
+	expired.Expiry = time.Now().Unix() - 1
+	broker.Topics.RetainMessage(expired)
+	require.Eventually(t, func() bool {
+		_, found := broker.Topics.Retained.Get(expired.TopicName)
+		return !found
+	}, 5*time.Second, 50*time.Millisecond)
+	current, ok := broker.Topics.Retained.Get(topic)
+	require.True(t, ok)
+	require.Equal(t, state.Created, current.Created, "the original announcement should survive without republication")
+
+	client := pahomqtt.NewClient(pahomqtt.NewClientOptions().AddBroker("tcp://" + addr).SetClientID("late-node"))
+	token := client.Connect()
+	require.True(t, token.WaitTimeout(5*time.Second))
+	require.NoError(t, token.Error())
+	defer client.Disconnect(250)
+	messages := make(chan pahomqtt.Message, 1)
+	token = client.Subscribe(topic, 0, func(_ pahomqtt.Client, msg pahomqtt.Message) {
+		messages <- msg
+	})
+	require.True(t, token.WaitTimeout(5*time.Second))
+	require.NoError(t, token.Error())
+	select {
+	case msg := <-messages:
+		require.True(t, msg.Retained())
+		require.Equal(t, "ONLINE", string(msg.Payload()))
+	case <-time.After(5 * time.Second):
+		t.Fatal("late subscriber did not receive the primary host state")
+	}
+}
+
 // TestE2ESelfHosted starts a self-hosted receiver, connects a Sparkplug Edge
 // Node via paho.mqtt.golang, publishes NBIRTH / DBIRTH / DDATA messages, then
 // calls flush() and verifies that the expected metrics are produced.

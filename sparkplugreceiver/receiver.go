@@ -172,6 +172,9 @@ func (h *sparkplugHook) OnDisconnect(cl *mqtt.Client, err error, expire bool) {
 }
 
 func (h *sparkplugHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet, error) {
+	if cl.Net.Inline && pk.TopicName == "STATE/"+h.receiver.config.Broker.HostID {
+		return pk, nil
+	}
 	pk, err := h.receiver.onMessage(cl, pk)
 	if err != nil {
 		h.receiver.settings.Logger.Warn(
@@ -185,7 +188,11 @@ func (h *sparkplugHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.P
 }
 
 func (r *sparkplugReceiver) startBroker() error {
-	r.broker = mqtt.New(&mqtt.Options{InlineClient: true})
+	// Keep the primary host's ONLINE announcement available to reconnecting
+	// nodes beyond Mochi's 24-hour default. Explicit MQTT 5 expiries still apply.
+	caps := mqtt.NewDefaultServerCapabilities()
+	caps.MaximumMessageExpiryInterval = 0
+	r.broker = mqtt.New(&mqtt.Options{InlineClient: true, Capabilities: caps})
 
 	switch r.config.Broker.AddrConfig.Transport {
 	case "tcp":
